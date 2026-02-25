@@ -753,9 +753,9 @@ pub fn change_post_process_api_key_setting(
 
 #[tauri::command]
 #[specta::specta]
-pub fn change_sarvam_api_key_setting(app: AppHandle, api_key: String) -> Result<(), String> {
+pub fn change_smallest_api_key_setting(app: AppHandle, api_key: String) -> Result<(), String> {
     let mut settings = settings::get_settings(&app);
-    settings.sarvam_api_key = api_key;
+    settings.smallest_api_key = api_key;
     settings::write_settings(&app, settings);
     Ok(())
 }

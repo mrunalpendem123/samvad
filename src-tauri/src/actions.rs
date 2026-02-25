@@ -274,6 +274,13 @@ impl ShortcutAction for TranscribeAction {
         if recording_started {
             // Dynamically register the cancel shortcut in a separate task to avoid deadlock
             shortcut::register_cancel_shortcut(app);
+
+            let settings = get_settings(app);
+            if tm.is_smallest_model(&settings.selected_model) {
+                if let Err(e) = tm.start_smallest_streaming() {
+                    error!("Failed to start Smallest streaming: {}", e);
+                }
+            }
         }
 
         debug!(
@@ -322,7 +329,14 @@ impl ShortcutAction for TranscribeAction {
 
                 let transcription_time = Instant::now();
                 let samples_clone = samples.clone(); // Clone for history saving
-                match tm.transcribe(samples) {
+                let settings = get_settings(&ah);
+                let transcription_result = if tm.is_smallest_model(&settings.selected_model) {
+                    tm.finish_smallest_streaming(samples.clone()).await
+                } else {
+                    tm.transcribe(samples)
+                };
+
+                match transcription_result {
                     Ok(transcription) => {
                         debug!(
                             "Transcription completed in {:?}: '{}'",
@@ -415,6 +429,10 @@ impl ShortcutAction for TranscribeAction {
                     }
                 }
             } else {
+                let settings = get_settings(&ah);
+                if tm.is_smallest_model(&settings.selected_model) {
+                    tm.cancel_smallest_streaming();
+                }
                 debug!("No samples retrieved from recording stop");
                 utils::hide_recording_overlay(&ah);
                 change_tray_icon(&ah, TrayIconState::Idle);

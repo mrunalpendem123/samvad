@@ -5,20 +5,20 @@ import { SettingContainer } from "../ui/SettingContainer";
 import { Input } from "../ui/Input";
 import { useSettings } from "../../hooks/useSettings";
 
-interface SarvamApiKeyProps {
+interface SmallestApiKeyProps {
   descriptionMode?: "tooltip" | "inline";
   grouped?: boolean;
   disabled?: boolean;
 }
 
-export const SarvamApiKey: React.FC<SarvamApiKeyProps> = ({
+export const SmallestApiKey: React.FC<SmallestApiKeyProps> = ({
   descriptionMode = "tooltip",
   grouped = false,
   disabled = false,
 }) => {
   const { t } = useTranslation();
   const { getSetting, updateSetting, isUpdating } = useSettings();
-  const savedApiKey = getSetting("sarvam_api_key") ?? "";
+  const savedApiKey = getSetting("smallest_api_key") ?? "";
   const [value, setValue] = useState(savedApiKey);
 
   useEffect(() => {
@@ -30,12 +30,12 @@ export const SarvamApiKey: React.FC<SarvamApiKeyProps> = ({
     if (trimmed === savedApiKey) return;
 
     try {
-      await updateSetting("sarvam_api_key", trimmed);
+      await updateSetting("smallest_api_key", trimmed);
     } catch (error) {
-      console.error("Failed to update Sarvam API key:", error);
+      console.error("Failed to update Smallest API key:", error);
       toast.error(
-        t("settings.general.sarvamApiKey.errors.save", {
-          defaultValue: "Failed to save Sarvam API key",
+        t("settings.general.smallestApiKey.errors.save", {
+          defaultValue: "Failed to save Smallest API key",
         }),
       );
     }
@@ -43,10 +43,10 @@ export const SarvamApiKey: React.FC<SarvamApiKeyProps> = ({
 
   return (
     <SettingContainer
-      title={t("settings.general.sarvamApiKey.title", "Sarvam API Key")}
+      title={t("settings.general.smallestApiKey.title", "Smallest API Key")}
       description={t(
-        "settings.general.sarvamApiKey.description",
-        "Required for Online mode (Sarvam AI transcription).",
+        "settings.general.smallestApiKey.description",
+        "Required for Online mode (Smallest Waves). You can also set SMALLEST_API_KEY.",
       )}
       descriptionMode={descriptionMode}
       grouped={grouped}
@@ -65,10 +65,10 @@ export const SarvamApiKey: React.FC<SarvamApiKeyProps> = ({
           }
         }}
         placeholder={t(
-          "settings.general.sarvamApiKey.placeholder",
-          "Paste your Sarvam API key",
+          "settings.general.smallestApiKey.placeholder",
+          "Paste your Smallest API key",
         )}
-        disabled={disabled || isUpdating("sarvam_api_key")}
+        disabled={disabled || isUpdating("smallest_api_key")}
         autoComplete="off"
         spellCheck={false}
         className="min-w-[220px]"

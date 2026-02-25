@@ -41,7 +41,9 @@ interface ModelSelectorProps {
 }
 
 const OFFLINE_MODEL_ID = "nvidia/nemotron-speech-streaming-en-0.6b";
-const ONLINE_MODEL_ID = "sarvam-speech-to-text";
+const SMALLEST_MODEL_ID = "smallest-waves-pulse";
+const ONLINE_MODEL_IDS = [SMALLEST_MODEL_ID];
+const LAST_ONLINE_KEY = "last_online_model_id";
 
 const ModelSelector: React.FC<ModelSelectorProps> = ({ onError }) => {
   const { t } = useTranslation();
@@ -59,9 +61,26 @@ const ModelSelector: React.FC<ModelSelectorProps> = ({ onError }) => {
     Record<string, true>
   >({});
   const { getSetting } = useSettings();
-  const sarvamApiKey = (getSetting("sarvam_api_key") ?? "").trim();
+  const smallestApiKey = (getSetting("smallest_api_key") ?? "").trim();
 
-  const isOnline = currentModelId === ONLINE_MODEL_ID;
+  const isOnline = ONLINE_MODEL_IDS.includes(currentModelId);
+
+  const getLastOnlineModelId = () => {
+    if (typeof window === "undefined") {
+      return SMALLEST_MODEL_ID;
+    }
+    const stored = window.localStorage.getItem(LAST_ONLINE_KEY);
+    return stored && ONLINE_MODEL_IDS.includes(stored) ? stored : SMALLEST_MODEL_ID;
+  };
+
+  const rememberOnlineModel = (modelId: string) => {
+    if (typeof window === "undefined") {
+      return;
+    }
+    if (ONLINE_MODEL_IDS.includes(modelId)) {
+      window.localStorage.setItem(LAST_ONLINE_KEY, modelId);
+    }
+  };
 
   useEffect(() => {
     loadModels();
@@ -256,6 +275,7 @@ const ModelSelector: React.FC<ModelSelectorProps> = ({ onError }) => {
       if (result.status === "ok") {
         const current = result.data;
         setCurrentModelId(current);
+        rememberOnlineModel(current);
 
         if (current) {
           // Check if model is actually loaded
@@ -281,10 +301,11 @@ const ModelSelector: React.FC<ModelSelectorProps> = ({ onError }) => {
 
   const handleModelSwitch = async (targetModelId: string) => {
     try {
-      if (targetModelId === ONLINE_MODEL_ID && !sarvamApiKey) {
+      const targetModelInfo = models.find((model) => model.id === targetModelId);
+      if (targetModelInfo?.engine_type === "SmallestPulse" && !smallestApiKey) {
         const errorMsg = t(
-          "settings.general.sarvamApiKey.errors.missing",
-          "Sarvam API key is missing. Add it in Settings > General.",
+          "settings.general.smallestApiKey.errors.missing",
+          "Smallest API key is missing. Add it in Settings > General.",
         );
         setModelError(errorMsg);
         setModelStatus("error");
@@ -294,6 +315,7 @@ const ModelSelector: React.FC<ModelSelectorProps> = ({ onError }) => {
 
       setCurrentModelId(targetModelId); // Optimistic update
       setModelError(null);
+      rememberOnlineModel(targetModelId);
 
       const result = await commands.setActiveModel(targetModelId);
       if (result.status === "error") {
@@ -311,7 +333,7 @@ const ModelSelector: React.FC<ModelSelectorProps> = ({ onError }) => {
   };
 
   const handleToggle = async () => {
-    const targetModelId = isOnline ? OFFLINE_MODEL_ID : ONLINE_MODEL_ID;
+    const targetModelId = isOnline ? OFFLINE_MODEL_ID : getLastOnlineModelId();
 
     // Check if offline model needs download
     if (targetModelId === OFFLINE_MODEL_ID) {
@@ -370,6 +392,7 @@ const ModelSelector: React.FC<ModelSelectorProps> = ({ onError }) => {
           {modelError ? <span className="text-red-400">{modelError}</span> : getStatusText()}
         </div>
       )}
+
 
       {/* Download Progress Bar (if active) */}
       <DownloadProgressDisplay

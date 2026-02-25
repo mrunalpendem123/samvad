@@ -315,8 +315,8 @@ pub struct AppSettings {
     pub experimental_enabled: bool,
     #[serde(default)]
     pub keyboard_implementation: KeyboardImplementation,
-    #[serde(default = "default_sarvam_api_key")]
-    pub sarvam_api_key: String,
+    #[serde(default = "default_smallest_api_key")]
+    pub smallest_api_key: String,
 }
 
 fn default_model() -> String {
@@ -396,8 +396,8 @@ fn default_post_process_provider_id() -> String {
     "openai".to_string()
 }
 
-fn default_sarvam_api_key() -> String {
-    std::env::var("SARVAM_API_KEY").unwrap_or_default()
+fn default_smallest_api_key() -> String {
+    std::env::var("SMALLEST_API_KEY").unwrap_or_default()
 }
 
 fn default_post_process_providers() -> Vec<PostProcessProvider> {
@@ -611,7 +611,7 @@ pub fn get_default_settings() -> AppSettings {
         app_language: default_app_language(),
         experimental_enabled: false,
         keyboard_implementation: KeyboardImplementation::default(),
-        sarvam_api_key: default_sarvam_api_key(),
+        smallest_api_key: default_smallest_api_key(),
     }
 }
 

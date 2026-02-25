@@ -149,6 +149,7 @@ pub struct AudioRecordingManager {
     is_open: Arc<Mutex<bool>>,
     is_recording: Arc<Mutex<bool>>,
     did_mute: Arc<Mutex<bool>>,
+    stream_cb: Arc<Mutex<Option<Arc<dyn Fn(Vec<f32>) + Send + Sync + 'static>>>>,
 }
 
 impl AudioRecordingManager {
@@ -171,6 +172,7 @@ impl AudioRecordingManager {
             is_open: Arc::new(Mutex::new(false)),
             is_recording: Arc::new(Mutex::new(false)),
             did_mute: Arc::new(Mutex::new(false)),
+            stream_cb: Arc::new(Mutex::new(None)),
         };
 
         // Always-on?  Open immediately.
@@ -179,6 +181,16 @@ impl AudioRecordingManager {
         }
 
         Ok(manager)
+    }
+
+    pub fn set_stream_callback(
+        &self,
+        cb: Option<Arc<dyn Fn(Vec<f32>) + Send + Sync + 'static>>,
+    ) {
+        *self.stream_cb.lock().unwrap() = cb.clone();
+        if let Some(rec) = self.recorder.lock().unwrap().as_ref() {
+            rec.set_stream_callback(cb);
+        }
     }
 
     /* ---------- helper methods --------------------------------------------- */
@@ -262,6 +274,10 @@ impl AudioRecordingManager {
                 vad_path.to_str().unwrap(),
                 &self.app_handle,
             )?);
+        }
+        if let Some(rec) = recorder_opt.as_ref() {
+            let cb = self.stream_cb.lock().unwrap().clone();
+            rec.set_stream_callback(cb);
         }
 
         // Get the selected device from settings, considering clamshell mode

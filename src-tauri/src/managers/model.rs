@@ -19,7 +19,7 @@ pub enum EngineType {
     Whisper,
     Parakeet,
     Moonshine,
-    Sarvam,
+    SmallestPulse,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
@@ -95,27 +95,22 @@ impl ModelManager {
 
 
         available_models.insert(
-            "sarvam-speech-to-text".to_string(),
+            "smallest-waves-pulse".to_string(),
             ModelInfo {
-                id: "sarvam-speech-to-text".to_string(),
-                name: "Sarvam AI (Indic Languages)".to_string(),
-                description: "Cloud-based speech-to-text for Indian languages via Sarvam AI".to_string(),
-                filename: "sarvam_model_placeholder".to_string(),
-                url: Some("https://api.sarvam.ai/speech-to-text".to_string()),
+                id: "smallest-waves-pulse".to_string(),
+                name: "Smallest Waves (Pulse STT)".to_string(),
+                description: "Cloud-based speech-to-text via Smallest Waves Pulse".to_string(),
+                filename: "smallest_waves_placeholder".to_string(),
+                url: Some("https://waves-api.smallest.ai/api/v1/pulse/get_text".to_string()),
                 size_mb: 0,
                 is_downloaded: true,
                 is_downloading: false,
                 partial_size: 0,
                 is_directory: false,
-                engine_type: EngineType::Sarvam,
+                engine_type: EngineType::SmallestPulse,
                 accuracy_score: 0.95,
                 speed_score: 0.95,
-                languages: vec![
-                    "Hindi".to_string(), "Tamil".to_string(), "Telugu".to_string(), 
-                    "Malayalam".to_string(), "Kannada".to_string(), "Marathi".to_string(), 
-                    "Gujarati".to_string(), "Bengali".to_string(), "Odia".to_string(), 
-                    "Punjabi".to_string(), "English".to_string()
-                ],
+                languages: vec!["Multi".to_string()],
             },
         );
 
@@ -179,7 +174,7 @@ impl ModelManager {
 
         for model in models.values_mut() {
 
-            if matches!(model.engine_type, EngineType::Sarvam) {
+            if matches!(model.engine_type, EngineType::SmallestPulse) {
                 model.is_downloaded = true;
                 model.is_downloading = false;
                 continue;
@@ -257,8 +252,8 @@ impl ModelManager {
         let model_info =
             model_info.ok_or_else(|| anyhow::anyhow!("Model not found: {}", model_id))?;
 
-        if matches!(model_info.engine_type, EngineType::Sarvam) {
-            info!("Sarvam model is cloud-based, skipping download");
+        if matches!(model_info.engine_type, EngineType::SmallestPulse) {
+            info!("Cloud model is online-only, skipping download");
             return Ok(());
         }
 
@@ -540,8 +535,8 @@ impl ModelManager {
         let model_info =
             model_info.ok_or_else(|| anyhow::anyhow!("Model not found: {}", model_id))?;
 
-        if matches!(model_info.engine_type, EngineType::Sarvam) {
-             info!("Sarvam model is cloud-based, nothing to delete");
+        if matches!(model_info.engine_type, EngineType::SmallestPulse) {
+             info!("Cloud model is online-only, nothing to delete");
              return Ok(());
         }
 

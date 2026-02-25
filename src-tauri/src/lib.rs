@@ -13,6 +13,7 @@ mod overlay;
 mod settings;
 mod shortcut;
 mod signal_handle;
+mod smallest_client;
 mod tray;
 mod tray_i18n;
 mod utils;
@@ -133,6 +134,11 @@ fn initialize_core_logic(app_handle: &AppHandle) {
     app_handle.manage(model_manager.clone());
     app_handle.manage(transcription_manager.clone());
     app_handle.manage(history_manager.clone());
+
+    let tm_clone = transcription_manager.clone();
+    recording_manager.set_stream_callback(Some(Arc::new(move |frame| {
+        tm_clone.push_smallest_audio_frame(frame);
+    })));
 
     // Initialize the shortcuts
     shortcut::init_shortcuts(app_handle);
@@ -255,7 +261,7 @@ pub fn run() {
         shortcut::change_experimental_enabled_setting,
         shortcut::change_post_process_base_url_setting,
         shortcut::change_post_process_api_key_setting,
-        shortcut::change_sarvam_api_key_setting,
+        shortcut::change_smallest_api_key_setting,
         shortcut::change_post_process_model_setting,
         shortcut::set_post_process_provider,
         shortcut::fetch_post_process_models,

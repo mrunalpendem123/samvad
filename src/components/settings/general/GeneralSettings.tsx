@@ -12,7 +12,7 @@ import { useModelStore } from "../../../stores/modelStore";
 import { VolumeSlider } from "../VolumeSlider";
 import { MuteWhileRecording } from "../MuteWhileRecording";
 import { TranslateToEnglish } from "../TranslateToEnglish";
-import { SarvamApiKey } from "../SarvamApiKey";
+import { SmallestApiKey } from "../SmallestApiKey";
 
 export const GeneralSettings: React.FC = () => {
   const { t } = useTranslation();
@@ -20,15 +20,16 @@ export const GeneralSettings: React.FC = () => {
   const { currentModel, getModelInfo } = useModelStore();
   const currentModelInfo = getModelInfo(currentModel);
   const showLanguageSelector = currentModelInfo?.engine_type === "Whisper";
-  const sarvamApiKey = (getSetting("sarvam_api_key") ?? "").trim();
-  const showSarvamApiKey =
-    currentModelInfo?.engine_type === "Sarvam" || sarvamApiKey.length === 0;
+  const smallestApiKey = (getSetting("smallest_api_key") ?? "").trim();
+  const showSmallestApiKey =
+    currentModelInfo?.engine_type === "SmallestPulse" ||
+    smallestApiKey.length === 0;
   return (
     <div className="max-w-3xl w-full mx-auto space-y-6">
       <SettingsGroup title={t("settings.general.title")}>
         <ShortcutInput shortcutId="transcribe" grouped={true} />
-        {showSarvamApiKey && (
-          <SarvamApiKey descriptionMode="tooltip" grouped={true} />
+        {showSmallestApiKey && (
+          <SmallestApiKey descriptionMode="tooltip" grouped={true} />
         )}
         {showLanguageSelector && (
           <LanguageSelector descriptionMode="tooltip" grouped={true} />

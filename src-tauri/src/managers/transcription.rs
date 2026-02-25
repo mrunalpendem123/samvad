@@ -1,5 +1,6 @@
 use crate::audio_toolkit::{apply_custom_words, filter_transcription_output};
 use crate::managers::model::{EngineType, ModelManager};
+use crate::smallest_client::{SmallestStream, SmallestTranscriptionResponse};
 use crate::settings::{get_settings, ModelUnloadTimeout};
 use anyhow::Result;
 use log::{debug, error, info, warn};
@@ -9,6 +10,7 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::thread;
 use std::time::{Duration, SystemTime};
 
+use std::io::Cursor;
 use std::path::PathBuf;
 use tauri::{AppHandle, Emitter};
 use transcribe_rs::{
@@ -21,9 +23,7 @@ use transcribe_rs::{
     },
     TranscriptionEngine,
 };
-use std::io::Cursor;
-use reqwest::multipart;
-use serde_json::Value;
+use reqwest::header::CONTENT_TYPE;
 
 #[derive(Clone, Debug, Serialize)]
 pub struct ModelStateEvent {
@@ -37,7 +37,7 @@ enum LoadedEngine {
     Whisper(WhisperEngine),
     Parakeet(ParakeetEngine),
     Moonshine(MoonshineEngine),
-    Sarvam,
+    SmallestPulse,
 }
 
 #[derive(Clone)]
@@ -51,6 +51,7 @@ pub struct TranscriptionManager {
     watcher_handle: Arc<Mutex<Option<thread::JoinHandle<()>>>>,
     is_loading: Arc<Mutex<bool>>,
     loading_condvar: Arc<Condvar>,
+    smallest_stream: Arc<Mutex<Option<SmallestStream>>>,
 }
 
 impl TranscriptionManager {
@@ -70,6 +71,7 @@ impl TranscriptionManager {
             watcher_handle: Arc::new(Mutex::new(None)),
             is_loading: Arc::new(Mutex::new(false)),
             loading_condvar: Arc::new(Condvar::new()),
+            smallest_stream: Arc::new(Mutex::new(None)),
         };
 
         // Start the idle watcher
@@ -144,6 +146,8 @@ impl TranscriptionManager {
         let unload_start = std::time::Instant::now();
         debug!("Starting to unload model");
 
+        self.cancel_smallest_streaming();
+
         {
             let mut engine = self.engine.lock().unwrap();
             if let Some(ref mut loaded_engine) = *engine {
@@ -151,7 +155,7 @@ impl TranscriptionManager {
                     LoadedEngine::Whisper(ref mut e) => e.unload_model(),
                     LoadedEngine::Parakeet(ref mut e) => e.unload_model(),
                     LoadedEngine::Moonshine(ref mut e) => e.unload_model(),
-                    LoadedEngine::Sarvam => (),
+                    LoadedEngine::SmallestPulse => (),
                 }
             }
             *engine = None; // Drop the engine to free memory
@@ -227,8 +231,8 @@ impl TranscriptionManager {
             return Err(anyhow::anyhow!(error_msg));
         }
 
-        let model_path = if model_info.engine_type == EngineType::Sarvam {
-            // Sarvam doesn't use a local model file
+        let model_path = if matches!(model_info.engine_type, EngineType::SmallestPulse) {
+            // Online engines don't use a local model file
             PathBuf::new()
         } else {
             self.model_manager.get_model_path(model_id)?
@@ -236,7 +240,7 @@ impl TranscriptionManager {
 
         // Create appropriate engine based on model type
         let loaded_engine = match model_info.engine_type {
-            EngineType::Sarvam => LoadedEngine::Sarvam,
+            EngineType::SmallestPulse => LoadedEngine::SmallestPulse,
             EngineType::Whisper => {
                 let mut engine = WhisperEngine::new();
                 engine.load_model(&model_path).map_err(|e| {
@@ -442,27 +446,10 @@ impl TranscriptionManager {
                     .transcribe_samples(audio, None)
                     .map_err(|e| anyhow::anyhow!("Moonshine transcription failed: {}", e))?
                     .text,
-                LoadedEngine::Sarvam => {
-                    // Normalize language name to Sarvam code
-                    // Supported: hi-IN, bn-IN, kn-IN, ml-IN, mr-IN, od-IN, pa-IN, ta-IN, te-IN, gu-IN
-                    // Frontend likely sends "Hindi", "Tamil", etc.
-                    let lang_code = match settings.selected_language.as_str() {
-                        "Hindi" | "hi" => Some("hi-IN"),
-                        "Tamil" | "ta" => Some("ta-IN"),
-                        "Telugu" | "te" => Some("te-IN"),
-                        "Malayalam" | "ml" => Some("ml-IN"),
-                        "Kannada" | "kn" => Some("kn-IN"),
-                        "Marathi" | "mr" => Some("mr-IN"),
-                        "Gujarati" | "gu" => Some("gu-IN"),
-                        "Bengali" | "bn" => Some("bn-IN"),
-                        "Odia" | "or" => Some("od-IN"),
-                        "Punjabi" | "pa" => Some("pa-IN"),
-                        "English" | "en" => Some("en-IN"),
-                        // Add more mappings or fallback
-                        _ => None,
-                    };
-
-                    self.transcribe_sarvam(audio, &settings.sarvam_api_key, lang_code)?
+                LoadedEngine::SmallestPulse => {
+                    return Err(anyhow::anyhow!(
+                        "Smallest Pulse STT is streaming-only. Start a recording session to transcribe."
+                    ));
                 }
             }
         };
@@ -506,21 +493,76 @@ impl TranscriptionManager {
         Ok(final_result)
     }
 
+    pub fn is_smallest_model(&self, model_id: &str) -> bool {
+        self.model_manager
+            .get_model_info(model_id)
+            .map(|info| info.engine_type == EngineType::SmallestPulse)
+            .unwrap_or(false)
+    }
 
-    fn transcribe_sarvam(
-        &self,
-        audio: Vec<f32>,
-        api_key: &str,
-        language_code: Option<&str>,
-    ) -> Result<String> {
-        let api_key = api_key.trim();
+    pub fn start_smallest_streaming(&self) -> Result<()> {
+        let mut stream_guard = self.smallest_stream.lock().unwrap();
+        if let Some(stream) = stream_guard.take() {
+            stream.abort();
+        }
+
+        let settings = get_settings(&self.app_handle);
+        let mut api_key = settings.smallest_api_key.trim().to_string();
         if api_key.is_empty() {
+            api_key = std::env::var("SMALLEST_API_KEY").unwrap_or_default();
+        }
+
+        if api_key.trim().is_empty() {
             return Err(anyhow::anyhow!(
-                "Sarvam API key is missing. Add it in Settings."
+                "Smallest API key is missing. Add it in Settings."
             ));
         }
 
-        // Convert f32 samples to WAV bytes (16-bit PCM, 16kHz)
+        let stream = SmallestStream::start(api_key)?;
+        *stream_guard = Some(stream);
+        Ok(())
+    }
+
+    pub fn push_smallest_audio_frame(&self, frame: Vec<f32>) {
+        let mut samples = Vec::with_capacity(frame.len());
+        for sample in frame {
+            let clamped = sample.max(-1.0).min(1.0);
+            let scaled = (clamped * i16::MAX as f32) as i16;
+            samples.push(scaled);
+        }
+
+        if let Some(stream) = self.smallest_stream.lock().unwrap().as_ref() {
+            stream.try_send_audio(samples);
+        }
+    }
+
+    pub async fn finish_smallest_streaming(&self, samples: Vec<f32>) -> Result<String> {
+        let stream = { self.smallest_stream.lock().unwrap().take() };
+        let Some(stream) = stream else {
+            return Err(anyhow::anyhow!("Smallest stream not initialized"));
+        };
+
+        let result = stream.finalize().await?;
+        self.maybe_unload_immediately("smallest streaming");
+        if result.trim().is_empty() {
+            log::warn!("Smallest returned empty transcript, falling back to POST");
+            return self.transcribe_smallest_post(samples).await;
+        }
+        Ok(result)
+    }
+
+    async fn transcribe_smallest_post(&self, audio: Vec<f32>) -> Result<String> {
+        let settings = get_settings(&self.app_handle);
+        let mut api_key = settings.smallest_api_key.trim().to_string();
+        if api_key.is_empty() {
+            api_key = std::env::var("SMALLEST_API_KEY").unwrap_or_default();
+        }
+        if api_key.trim().is_empty() {
+            return Err(anyhow::anyhow!(
+                "Smallest API key is missing. Add it in Settings."
+            ));
+        }
+
         let spec = hound::WavSpec {
             channels: 1,
             sample_rate: 16000,
@@ -532,91 +574,55 @@ impl TranscriptionManager {
         {
             let mut writer = hound::WavWriter::new(&mut cursor, spec)?;
             for sample in audio {
-                let amplitude = i16::MAX as f32;
-                writer.write_sample((sample * amplitude) as i16)?;
+                let clamped = sample.max(-1.0).min(1.0);
+                writer.write_sample((clamped * i16::MAX as f32) as i16)?;
             }
             writer.finalize()?;
         }
         let wav_data = cursor.into_inner();
-        
-        let api_key = api_key.to_string();
-        let language_code = language_code
-            .map(|s| s.to_string())
-            .unwrap_or_else(|| "unknown".to_string());
 
-        // Spawn a new thread to avoid "Cannot start a runtime from within a runtime" panic
-        let result = std::thread::spawn(move || {
-            // Prepare multipart form inside the thread
-            let part = multipart::Part::bytes(wav_data)
-                .file_name("audio.wav")
-                .mime_str("audio/wav")?;
+        let language = if settings.selected_language == "auto" {
+            "multi".to_string()
+        } else {
+            settings.selected_language.clone()
+        };
 
-            let form = multipart::Form::new()
-                .part("file", part)
-                .text("model", "saaras:v3")
-                .text("language_code", language_code);
+        let client = reqwest::Client::builder()
+            .timeout(Duration::from_secs(120))
+            .build()?;
 
-            // Call Sarvam API synchronously (blocking on async runtime)
-            debug!("Sarvam: Building reqwest client");
-            let client = reqwest::Client::builder()
-                .timeout(Duration::from_secs(60))
-                .build()?;
-            
-            // Use tauri::async_runtime::block_on to execute the async request
-            debug!("Sarvam: Starting API request to https://api.sarvam.ai/speech-to-text");
-            let response_text = tauri::async_runtime::block_on(async move {
-                let res = client.post("https://api.sarvam.ai/speech-to-text")
-                    .header("api-subscription-key", api_key)
-                    .multipart(form)
-                    .send()
-                    .await?;
-                
-                let status = res.status();
-                debug!("Sarvam: API Response Status: {}", status);
+        let res = client
+            .post("https://waves-api.smallest.ai/api/v1/pulse/get_text")
+            .query(&[("model", "pulse"), ("language", &language)])
+            .header("Authorization", format!("Bearer {}", api_key))
+            .header(CONTENT_TYPE, "audio/wav")
+            .body(wav_data)
+            .send()
+            .await?;
 
-                if !status.is_success() {
-                    let error_text = res.text().await.unwrap_or_else(|_| "Failed to read error body".to_string());
-                    error!("Sarvam: API Error Body: {}", error_text);
-                    return Err(anyhow::anyhow!("Sarvam API error: {} - {}", status, error_text));
-                }
-                
-                let text = res.text().await?;
-                debug!("Sarvam: API Success Body: {}", text);
-                Ok::<String, anyhow::Error>(text)
-            })?;
+        let status = res.status();
+        let text = res.text().await?;
+        if !status.is_success() {
+            return Err(anyhow::anyhow!(
+                "Smallest POST error: {} - {}",
+                status,
+                text
+            ));
+        }
 
-            Ok::<String, anyhow::Error>(response_text)
-        }).join();
+        let parsed: SmallestTranscriptionResponse = serde_json::from_str(&text)?;
+        if parsed.transcription.trim().is_empty() {
+            return Err(anyhow::anyhow!("Smallest returned empty transcript"));
+        }
+        Ok(parsed.transcription)
+    }
 
-        match result {
-            Ok(inner_result) => {
-                 match inner_result {
-                    Ok(response_text) => {
-                        // Parse JSON response outside the thread or inside, doesn't matter much.
-                        // Sarvam returns { "transcript": "..." }
-                        let json: Value = serde_json::from_str(&response_text)?;
-                        if let Some(transcript) = json.get("transcript").and_then(|v| v.as_str()) {
-                             debug!("Sarvam: Extracted transcript: {:.50}...", transcript);
-                             Ok(transcript.to_string())
-                        } else {
-                             error!("Sarvam: JSON missing 'transcript' field: {:?}", json);
-                             Err(anyhow::anyhow!(
-                                 "Sarvam API response missing transcript field"
-                             ))
-                        }
-                    },
-                    Err(e) => {
-                        error!("Sarvam: Request failed: {:?}", e);
-                        Err(e)
-                    }
-                 }
-            },
-            Err(_) => {
-                error!("Sarvam: Transcription thread panicked");
-                Err(anyhow::anyhow!("Transcription thread panicked"))
-            },
+    pub fn cancel_smallest_streaming(&self) {
+        if let Some(stream) = self.smallest_stream.lock().unwrap().take() {
+            stream.abort();
         }
     }
+
 }
 
 impl Drop for TranscriptionManager {
@@ -625,6 +631,8 @@ impl Drop for TranscriptionManager {
 
         // Signal the watcher thread to shutdown
         self.shutdown_signal.store(true, Ordering::Relaxed);
+
+        self.cancel_smallest_streaming();
 
         // Wait for the thread to finish gracefully
         if let Some(handle) = self.watcher_handle.lock().unwrap().take() {
