@@ -241,7 +241,7 @@
     },
     "postProcessing": {
       "title": "Post Process",
-      "disabledNotice": "Post processing is currently disabled. Enable it in Debug settings to configure.",
+      "disabledNotice": "Post processing is currently disabled. Enable it above to configure.",
       "api": {
         "title": "API (OpenAI Compatible)",
         "provider": {

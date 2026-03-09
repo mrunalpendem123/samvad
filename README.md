@@ -5,7 +5,7 @@ Samvad is a cross-platform speech-to-text desktop app built with Tauri (Rust + R
 ## Highlights
 
 - Offline speech-to-text with local models
-- Online mode via Smallest Waves
+- Online mode via Sarvam AI (base) and Smallest Waves (optional)
 - Global hotkeys and push-to-talk
 - Real-time overlay and transcription history
 - Optional post-processing with LLM providers
@@ -19,7 +19,7 @@ Add screenshots in `./docs/` and update this section as needed.
 - Tauri (Rust backend + React/TypeScript frontend)
 - Vite + Tailwind
 - Local inference engines (Whisper/Parakeet/Moonshine as available)
-- Optional cloud providers (Smallest Waves, OpenAI-compatible post-processing)
+- Optional cloud providers (Sarvam AI, Smallest Waves, OpenAI-compatible post-processing)
 
 ## Quick Start
 
@@ -46,7 +46,7 @@ bun run tauri dev
 - macOS: grant Accessibility permission for global shortcuts.
 - Open Settings → Models and download/select a local model.
 - Default shortcut: `alt+space` (macOS) or `ctrl+space` (Windows/Linux).
-- Optional: enable Online Mode and set your Smallest API key.
+- Optional: enable Online Mode and set your Sarvam API key.
 
 ### Frontend Only
 
@@ -58,18 +58,18 @@ bun run dev
 
 No manual model downloads are required.
 
-## Online Mode (Smallest Waves)
+## Online Mode (Sarvam AI)
 
-Online transcription uses the Smallest Waves API.
+Online transcription uses the Sarvam AI API by default.
 
 1. Open Settings → General.
-2. Set the Smallest API key.
+2. Set the Sarvam API key.
 3. Switch the model to Online mode.
 
 You can also set the key via environment variable before first run:
 
 ```bash
-export SMALLEST_API_KEY="your_key_here"
+export SARVAM_API_KEY="your_key_here"
 ```
 
 ## Post-Processing (Optional)
@@ -99,7 +99,7 @@ bun run tauri build
 
 ### Online Mode Fails
 
-- Confirm the Smallest API key is set.
+- Confirm the Sarvam API key is set.
 - Check the app logs for the error message.
 
 ### Global Shortcuts Not Working (macOS)

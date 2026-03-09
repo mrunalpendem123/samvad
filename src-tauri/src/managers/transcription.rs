@@ -24,6 +24,8 @@ use transcribe_rs::{
     TranscriptionEngine,
 };
 use reqwest::header::CONTENT_TYPE;
+use serde_json::Value;
+use reqwest::multipart;
 
 #[derive(Clone, Debug, Serialize)]
 pub struct ModelStateEvent {
@@ -37,6 +39,7 @@ enum LoadedEngine {
     Whisper(WhisperEngine),
     Parakeet(ParakeetEngine),
     Moonshine(MoonshineEngine),
+    Sarvam,
     SmallestPulse,
 }
 
@@ -155,6 +158,7 @@ impl TranscriptionManager {
                     LoadedEngine::Whisper(ref mut e) => e.unload_model(),
                     LoadedEngine::Parakeet(ref mut e) => e.unload_model(),
                     LoadedEngine::Moonshine(ref mut e) => e.unload_model(),
+                    LoadedEngine::Sarvam => (),
                     LoadedEngine::SmallestPulse => (),
                 }
             }
@@ -231,7 +235,10 @@ impl TranscriptionManager {
             return Err(anyhow::anyhow!(error_msg));
         }
 
-        let model_path = if matches!(model_info.engine_type, EngineType::SmallestPulse) {
+        let model_path = if matches!(
+            model_info.engine_type,
+            EngineType::Sarvam | EngineType::SmallestPulse
+        ) {
             // Online engines don't use a local model file
             PathBuf::new()
         } else {
@@ -240,6 +247,7 @@ impl TranscriptionManager {
 
         // Create appropriate engine based on model type
         let loaded_engine = match model_info.engine_type {
+            EngineType::Sarvam => LoadedEngine::Sarvam,
             EngineType::SmallestPulse => LoadedEngine::SmallestPulse,
             EngineType::Whisper => {
                 let mut engine = WhisperEngine::new();
@@ -446,6 +454,24 @@ impl TranscriptionManager {
                     .transcribe_samples(audio, None)
                     .map_err(|e| anyhow::anyhow!("Moonshine transcription failed: {}", e))?
                     .text,
+                LoadedEngine::Sarvam => {
+                    let lang_code = match settings.selected_language.as_str() {
+                        "Hindi" | "hi" => Some("hi-IN"),
+                        "Tamil" | "ta" => Some("ta-IN"),
+                        "Telugu" | "te" => Some("te-IN"),
+                        "Malayalam" | "ml" => Some("ml-IN"),
+                        "Kannada" | "kn" => Some("kn-IN"),
+                        "Marathi" | "mr" => Some("mr-IN"),
+                        "Gujarati" | "gu" => Some("gu-IN"),
+                        "Bengali" | "bn" => Some("bn-IN"),
+                        "Odia" | "or" => Some("od-IN"),
+                        "Punjabi" | "pa" => Some("pa-IN"),
+                        "English" | "en" => Some("en-IN"),
+                        _ => None,
+                    };
+
+                    self.transcribe_sarvam(audio, &settings.sarvam_api_key, lang_code)?
+                }
                 LoadedEngine::SmallestPulse => {
                     return Err(anyhow::anyhow!(
                         "Smallest Pulse STT is streaming-only. Start a recording session to transcribe."
@@ -620,6 +646,117 @@ impl TranscriptionManager {
     pub fn cancel_smallest_streaming(&self) {
         if let Some(stream) = self.smallest_stream.lock().unwrap().take() {
             stream.abort();
+        }
+    }
+
+    fn transcribe_sarvam(
+        &self,
+        audio: Vec<f32>,
+        api_key: &str,
+        language_code: Option<&str>,
+    ) -> Result<String> {
+        let api_key = api_key.trim();
+        if api_key.is_empty() {
+            return Err(anyhow::anyhow!(
+                "Sarvam API key is missing. Add it in Settings."
+            ));
+        }
+
+        let spec = hound::WavSpec {
+            channels: 1,
+            sample_rate: 16000,
+            bits_per_sample: 16,
+            sample_format: hound::SampleFormat::Int,
+        };
+
+        let mut cursor = Cursor::new(Vec::new());
+        {
+            let mut writer = hound::WavWriter::new(&mut cursor, spec)?;
+            for sample in audio {
+                let amplitude = i16::MAX as f32;
+                writer.write_sample((sample * amplitude) as i16)?;
+            }
+            writer.finalize()?;
+        }
+        let wav_data = cursor.into_inner();
+
+        let api_key = api_key.to_string();
+        let language_code = language_code
+            .map(|s| s.to_string())
+            .unwrap_or_else(|| "unknown".to_string());
+
+        let result = std::thread::spawn(move || {
+            let part = multipart::Part::bytes(wav_data)
+                .file_name("audio.wav")
+                .mime_str("audio/wav")?;
+
+            let form = multipart::Form::new()
+                .part("file", part)
+                .text("model", "saaras:v3")
+                .text("language_code", language_code);
+
+            debug!("Sarvam: Building reqwest client");
+            let client = reqwest::Client::builder()
+                .timeout(Duration::from_secs(60))
+                .build()?;
+
+            debug!("Sarvam: Starting API request to https://api.sarvam.ai/speech-to-text");
+            let response_text = tauri::async_runtime::block_on(async move {
+                let res = client
+                    .post("https://api.sarvam.ai/speech-to-text")
+                    .header("api-subscription-key", api_key)
+                    .multipart(form)
+                    .send()
+                    .await?;
+
+                let status = res.status();
+                debug!("Sarvam: API Response Status: {}", status);
+
+                if !status.is_success() {
+                    let error_text = res
+                        .text()
+                        .await
+                        .unwrap_or_else(|_| "Failed to read error body".to_string());
+                    error!("Sarvam: API Error Body: {}", error_text);
+                    return Err(anyhow::anyhow!(
+                        "Sarvam API error: {} - {}",
+                        status,
+                        error_text
+                    ));
+                }
+
+                let text = res.text().await?;
+                debug!("Sarvam: API Success Body: {}", text);
+                Ok::<String, anyhow::Error>(text)
+            })?;
+
+            Ok::<String, anyhow::Error>(response_text)
+        })
+        .join();
+
+        match result {
+            Ok(inner_result) => match inner_result {
+                Ok(response_text) => {
+                    let json: Value = serde_json::from_str(&response_text)?;
+                    if let Some(transcript) = json.get("transcript").and_then(|v| v.as_str()) {
+                        debug!("Sarvam: Extracted transcript: {:.50}...", transcript);
+                        Ok(transcript.to_string())
+                    } else {
+                        error!("Sarvam: JSON missing 'transcript' field: {:?}", json);
+                        Err(anyhow::anyhow!(
+                            "Sarvam API response missing transcript field"
+                        ))
+                    }
+                }
+                Err(e) => {
+                    error!("Sarvam: Request failed: {:?}", e);
+                    Err(e)
+                }
+            },
+            Err(_) => {
+                error!("Sarvam: Transcription thread panicked");
+                Err(anyhow::anyhow!("Transcription thread panicked"))
+            }
         }
     }
 

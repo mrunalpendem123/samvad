@@ -10,6 +10,8 @@ mod input;
 mod llm_client;
 mod managers;
 mod overlay;
+mod post_process;
+mod selection_watcher;
 mod settings;
 mod shortcut;
 mod signal_handle;
@@ -221,6 +223,11 @@ fn initialize_core_logic(app_handle: &AppHandle) {
 
     // Create the recording overlay window (hidden by default)
     utils::create_recording_overlay(app_handle);
+    // Create the enhance overlay window (hidden by default)
+    utils::create_enhance_overlay(app_handle);
+
+    // Start global selection watcher (macOS-only)
+    selection_watcher::start_selection_watcher(app_handle.clone());
 }
 
 #[tauri::command]
@@ -261,6 +268,7 @@ pub fn run() {
         shortcut::change_experimental_enabled_setting,
         shortcut::change_post_process_base_url_setting,
         shortcut::change_post_process_api_key_setting,
+        shortcut::change_sarvam_api_key_setting,
         shortcut::change_smallest_api_key_setting,
         shortcut::change_post_process_model_setting,
         shortcut::set_post_process_provider,
@@ -292,6 +300,9 @@ pub fn run() {
         commands::open_app_data_dir,
         commands::check_apple_intelligence_available,
         commands::initialize_enigo,
+        commands::optimize_text,
+        commands::paste_optimized_text,
+        commands::show_enhance_overlay_preview,
         commands::models::get_available_models,
         commands::models::get_model_info,
         commands::models::download_model,

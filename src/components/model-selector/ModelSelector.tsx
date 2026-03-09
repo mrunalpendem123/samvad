@@ -41,8 +41,9 @@ interface ModelSelectorProps {
 }
 
 const OFFLINE_MODEL_ID = "nvidia/nemotron-speech-streaming-en-0.6b";
+const SARVAM_MODEL_ID = "sarvam-speech-to-text";
 const SMALLEST_MODEL_ID = "smallest-waves-pulse";
-const ONLINE_MODEL_IDS = [SMALLEST_MODEL_ID];
+const ONLINE_MODEL_IDS = [SARVAM_MODEL_ID, SMALLEST_MODEL_ID];
 const LAST_ONLINE_KEY = "last_online_model_id";
 
 const ModelSelector: React.FC<ModelSelectorProps> = ({ onError }) => {
@@ -61,16 +62,17 @@ const ModelSelector: React.FC<ModelSelectorProps> = ({ onError }) => {
     Record<string, true>
   >({});
   const { getSetting } = useSettings();
+  const sarvamApiKey = (getSetting("sarvam_api_key") ?? "").trim();
   const smallestApiKey = (getSetting("smallest_api_key") ?? "").trim();
 
   const isOnline = ONLINE_MODEL_IDS.includes(currentModelId);
 
   const getLastOnlineModelId = () => {
     if (typeof window === "undefined") {
-      return SMALLEST_MODEL_ID;
+      return SARVAM_MODEL_ID;
     }
     const stored = window.localStorage.getItem(LAST_ONLINE_KEY);
-    return stored && ONLINE_MODEL_IDS.includes(stored) ? stored : SMALLEST_MODEL_ID;
+    return stored && ONLINE_MODEL_IDS.includes(stored) ? stored : SARVAM_MODEL_ID;
   };
 
   const rememberOnlineModel = (modelId: string) => {
@@ -302,6 +304,16 @@ const ModelSelector: React.FC<ModelSelectorProps> = ({ onError }) => {
   const handleModelSwitch = async (targetModelId: string) => {
     try {
       const targetModelInfo = models.find((model) => model.id === targetModelId);
+      if (targetModelInfo?.engine_type === "Sarvam" && !sarvamApiKey) {
+        const errorMsg = t(
+          "settings.general.sarvamApiKey.errors.missing",
+          "Sarvam API key is missing. Add it in Settings > General.",
+        );
+        setModelError(errorMsg);
+        setModelStatus("error");
+        onError?.(errorMsg);
+        return;
+      }
       if (targetModelInfo?.engine_type === "SmallestPulse" && !smallestApiKey) {
         const errorMsg = t(
           "settings.general.smallestApiKey.errors.missing",
@@ -393,6 +405,34 @@ const ModelSelector: React.FC<ModelSelectorProps> = ({ onError }) => {
         </div>
       )}
 
+      {isOnline && (
+        <div className="flex items-center justify-between gap-1 text-[10px]">
+          <button
+            onClick={(e) => {
+              e.stopPropagation();
+              handleModelSwitch(SARVAM_MODEL_ID);
+            }}
+            className={`flex-1 py-1 rounded border transition-colors ${currentModelId === SARVAM_MODEL_ID
+              ? "border-logo-primary text-logo-primary bg-logo-primary/10"
+              : "border-mid-gray/20 text-text/60 hover:text-text"
+              }`}
+          >
+            Sarvam
+          </button>
+          <button
+            onClick={(e) => {
+              e.stopPropagation();
+              handleModelSwitch(SMALLEST_MODEL_ID);
+            }}
+            className={`flex-1 py-1 rounded border transition-colors ${currentModelId === SMALLEST_MODEL_ID
+              ? "border-logo-primary text-logo-primary bg-logo-primary/10"
+              : "border-mid-gray/20 text-text/60 hover:text-text"
+              }`}
+          >
+            Smallest
+          </button>
+        </div>
+      )}
 
       {/* Download Progress Bar (if active) */}
       <DownloadProgressDisplay

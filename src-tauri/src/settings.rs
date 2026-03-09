@@ -315,6 +315,8 @@ pub struct AppSettings {
     pub experimental_enabled: bool,
     #[serde(default)]
     pub keyboard_implementation: KeyboardImplementation,
+    #[serde(default = "default_sarvam_api_key")]
+    pub sarvam_api_key: String,
     #[serde(default = "default_smallest_api_key")]
     pub smallest_api_key: String,
 }
@@ -393,11 +395,15 @@ fn default_app_language() -> String {
 }
 
 fn default_post_process_provider_id() -> String {
-    "openai".to_string()
+    "gemini".to_string()
 }
 
 fn default_smallest_api_key() -> String {
     std::env::var("SMALLEST_API_KEY").unwrap_or_default()
+}
+
+fn default_sarvam_api_key() -> String {
+    std::env::var("SARVAM_API_KEY").unwrap_or_default()
 }
 
 fn default_post_process_providers() -> Vec<PostProcessProvider> {
@@ -406,6 +412,13 @@ fn default_post_process_providers() -> Vec<PostProcessProvider> {
             id: "openai".to_string(),
             label: "OpenAI".to_string(),
             base_url: "https://api.openai.com/v1".to_string(),
+            allow_base_url_edit: false,
+            models_endpoint: Some("/models".to_string()),
+        },
+        PostProcessProvider {
+            id: "gemini".to_string(),
+            label: "Gemini".to_string(),
+            base_url: "https://generativelanguage.googleapis.com/v1beta/openai".to_string(),
             allow_base_url_edit: false,
             models_endpoint: Some("/models".to_string()),
         },
@@ -478,6 +491,9 @@ fn default_model_for_provider(provider_id: &str) -> String {
     if provider_id == APPLE_INTELLIGENCE_PROVIDER_ID {
         return APPLE_INTELLIGENCE_DEFAULT_MODEL_ID.to_string();
     }
+    if provider_id == "gemini" {
+        return "gemini-2.5-flash".to_string();
+    }
     String::new()
 }
 
@@ -493,11 +509,18 @@ fn default_post_process_models() -> HashMap<String, String> {
 }
 
 fn default_post_process_prompts() -> Vec<LLMPrompt> {
-    vec![LLMPrompt {
-        id: "default_improve_transcriptions".to_string(),
-        name: "Improve Transcriptions".to_string(),
-        prompt: "Clean this transcript:\n1. Fix spelling, capitalization, and punctuation errors\n2. Convert number words to digits (twenty-five → 25, ten percent → 10%, five dollars → $5)\n3. Replace spoken punctuation with symbols (period → ., comma → ,, question mark → ?)\n4. Remove filler words (um, uh, like as filler)\n5. Keep the language in the original version (if it was french, keep it in french for example)\n\nPreserve exact meaning and word order. Do not paraphrase or reorder content.\n\nReturn only the cleaned transcript.\n\nTranscript:\n${output}".to_string(),
-    }]
+    vec![
+        LLMPrompt {
+            id: "default_improve_transcriptions".to_string(),
+            name: "Improve Transcriptions".to_string(),
+            prompt: "Clean this transcript:\n1. Fix spelling, capitalization, and punctuation errors\n2. Convert number words to digits (twenty-five → 25, ten percent → 10%, five dollars → $5)\n3. Replace spoken punctuation with symbols (period → ., comma → ,, question mark → ?)\n4. Remove filler words (um, uh, like as filler)\n5. Keep the language in the original version (if it was french, keep it in french for example)\n\nPreserve exact meaning and word order. Do not paraphrase or reorder content.\n\nReturn only the cleaned transcript.\n\nTranscript:\n${output}".to_string(),
+        },
+        LLMPrompt {
+            id: "default_prompt_enhancer".to_string(),
+            name: "Prompt Enhancer".to_string(),
+            prompt: "Rewrite this dictated prompt to be clearer and more actionable for an AI assistant.\n- Keep the intent and all details.\n- Remove filler words and fix grammar.\n- Preserve the original language.\n- Do not add new facts or instructions.\n\nReturn only the improved prompt.\n\nPrompt:\n${output}".to_string(),
+        },
+    ]
 }
 
 fn ensure_post_process_defaults(settings: &mut AppSettings) -> bool {
@@ -533,6 +556,29 @@ fn ensure_post_process_defaults(settings: &mut AppSettings) -> bool {
                     .insert(provider.id.clone(), default_model);
                 changed = true;
             }
+        }
+    }
+
+    for prompt in default_post_process_prompts() {
+        if settings
+            .post_process_prompts
+            .iter()
+            .all(|existing| existing.id != prompt.id)
+        {
+            settings.post_process_prompts.push(prompt);
+            changed = true;
+        }
+    }
+
+    if settings.post_process_selected_prompt_id.is_none() {
+        if settings
+            .post_process_prompts
+            .iter()
+            .any(|prompt| prompt.id == "default_prompt_enhancer")
+        {
+            settings.post_process_selected_prompt_id =
+                Some("default_prompt_enhancer".to_string());
+            changed = true;
         }
     }
 
@@ -605,13 +651,14 @@ pub fn get_default_settings() -> AppSettings {
         post_process_api_keys: default_post_process_api_keys(),
         post_process_models: default_post_process_models(),
         post_process_prompts: default_post_process_prompts(),
-        post_process_selected_prompt_id: None,
+        post_process_selected_prompt_id: Some("default_prompt_enhancer".to_string()),
         mute_while_recording: false,
         append_trailing_space: false,
         app_language: default_app_language(),
         experimental_enabled: false,
         keyboard_implementation: KeyboardImplementation::default(),
         smallest_api_key: default_smallest_api_key(),
+        sarvam_api_key: default_sarvam_api_key(),
     }
 }
 

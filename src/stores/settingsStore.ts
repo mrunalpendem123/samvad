@@ -123,6 +123,8 @@ const settingUpdaters: {
     commands.changeMuteWhileRecordingSetting(value as boolean),
   append_trailing_space: (value) =>
     commands.changeAppendTrailingSpaceSetting(value as boolean),
+  sarvam_api_key: (value) =>
+    commands.changeSarvamApiKeySetting(value as string),
   smallest_api_key: (value) =>
     commands.changeSmallestApiKeySetting(value as string),
   log_level: (value) => commands.setLogLevel(value as any),

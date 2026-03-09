@@ -1,6 +1,8 @@
 use crate::input;
 use crate::settings;
 use crate::settings::OverlayPosition;
+use serde::Serialize;
+use log::info;
 use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize};
 
 #[cfg(not(target_os = "macos"))]
@@ -27,6 +29,10 @@ tauri_panel! {
 
 const OVERLAY_WIDTH: f64 = 172.0;
 const OVERLAY_HEIGHT: f64 = 36.0;
+const ENHANCE_OVERLAY_WIDTH: f64 = 240.0;
+const ENHANCE_OVERLAY_HEIGHT: f64 = 140.0;
+const ENHANCE_OVERLAY_OFFSET_X: f64 = 12.0;
+const ENHANCE_OVERLAY_OFFSET_Y: f64 = 12.0;
 
 #[cfg(target_os = "macos")]
 const OVERLAY_TOP_OFFSET: f64 = 46.0;
@@ -131,6 +137,44 @@ fn calculate_overlay_position(app_handle: &AppHandle) -> Option<(f64, f64)> {
     None
 }
 
+fn calculate_enhance_overlay_position(app_handle: &AppHandle) -> Option<(f64, f64)> {
+    let cursor = input::get_cursor_position(app_handle)?;
+    let monitor = get_monitor_with_cursor(app_handle)?;
+    let scale = monitor.scale_factor();
+    let work_area = monitor.work_area();
+
+    let work_x = work_area.position.x as f64 / scale;
+    let work_y = work_area.position.y as f64 / scale;
+    let work_w = work_area.size.width as f64 / scale;
+    let work_h = work_area.size.height as f64 / scale;
+
+    let mut x = cursor.0 as f64 / scale + ENHANCE_OVERLAY_OFFSET_X;
+    let mut y = cursor.1 as f64 / scale + ENHANCE_OVERLAY_OFFSET_Y;
+
+    if x + ENHANCE_OVERLAY_WIDTH > work_x + work_w {
+        x = (work_x + work_w - ENHANCE_OVERLAY_WIDTH).max(work_x);
+    }
+    if y + ENHANCE_OVERLAY_HEIGHT > work_y + work_h {
+        y = (work_y + work_h - ENHANCE_OVERLAY_HEIGHT).max(work_y);
+    }
+
+    Some((x, y))
+}
+
+fn default_enhance_overlay_position(app_handle: &AppHandle) -> Option<(f64, f64)> {
+    let monitor = app_handle.primary_monitor().ok().flatten()?;
+    let scale = monitor.scale_factor();
+    let work_area = monitor.work_area();
+
+    let work_x = work_area.position.x as f64 / scale;
+    let work_y = work_area.position.y as f64 / scale;
+
+    Some((
+        work_x + ENHANCE_OVERLAY_OFFSET_X,
+        work_y + ENHANCE_OVERLAY_OFFSET_Y,
+    ))
+}
+
 /// Creates the recording overlay window and keeps it hidden by default
 #[cfg(not(target_os = "macos"))]
 pub fn create_recording_overlay(app_handle: &AppHandle) {
@@ -164,6 +208,112 @@ pub fn create_recording_overlay(app_handle: &AppHandle) {
                 debug!("Failed to create recording overlay window: {}", e);
             }
         }
+    }
+}
+
+/// Creates the enhance overlay window and keeps it hidden by default
+#[cfg(not(target_os = "macos"))]
+pub fn create_enhance_overlay(app_handle: &AppHandle) {
+    if let Some((x, y)) = default_enhance_overlay_position(app_handle) {
+        let _ = WebviewWindowBuilder::new(
+            app_handle,
+            "enhance_overlay",
+            tauri::WebviewUrl::App("src/overlay/enhance.html".into()),
+        )
+        .title("Enhance")
+        .position(x, y)
+        .resizable(false)
+        .inner_size(ENHANCE_OVERLAY_WIDTH, ENHANCE_OVERLAY_HEIGHT)
+        .shadow(false)
+        .maximizable(false)
+        .minimizable(false)
+        .closable(false)
+        .accept_first_mouse(true)
+        .decorations(false)
+        .always_on_top(true)
+        .skip_taskbar(true)
+        .transparent(true)
+        .focused(false)
+        .visible(false)
+        .build();
+    }
+}
+
+/// Creates the enhance overlay panel and keeps it hidden by default (macOS)
+#[cfg(target_os = "macos")]
+pub fn create_enhance_overlay(app_handle: &AppHandle) {
+    use tauri::WebviewWindowBuilder;
+    if let Some((x, y)) = default_enhance_overlay_position(app_handle) {
+        let _ = WebviewWindowBuilder::new(
+            app_handle,
+            "enhance_overlay",
+            tauri::WebviewUrl::App("src/overlay/enhance.html".into()),
+        )
+        .title("Enhance")
+        .position(x, y)
+        .resizable(false)
+        .inner_size(ENHANCE_OVERLAY_WIDTH, ENHANCE_OVERLAY_HEIGHT)
+        .shadow(true)
+        .maximizable(false)
+        .minimizable(false)
+        .closable(false)
+        .accept_first_mouse(true)
+        .decorations(false)
+        .always_on_top(true)
+        .skip_taskbar(true)
+        .transparent(true)
+        .focused(false)
+        .visible(false)
+        .build();
+    }
+}
+
+#[derive(Clone, Serialize)]
+pub struct EnhanceOverlayPayload {
+    pub text: String,
+    pub mode: String,
+    pub selection_len: Option<usize>,
+}
+
+/// Show the enhance overlay near the cursor and send the selected text payload.
+pub fn show_enhance_overlay(
+    app_handle: &AppHandle,
+    text: String,
+    mode: &str,
+    selection_len: Option<usize>,
+) {
+    if app_handle.get_webview_window("enhance_overlay").is_none() {
+        info!("Enhance overlay window not found, creating...");
+        create_enhance_overlay(app_handle);
+    }
+
+    if let Some(window) = app_handle.get_webview_window("enhance_overlay") {
+        if let Some((x, y)) = calculate_enhance_overlay_position(app_handle) {
+            info!("Enhance overlay position: x={}, y={}", x, y);
+            let _ = window.set_position(tauri::Position::Logical(
+                tauri::LogicalPosition { x, y },
+            ));
+        }
+
+        info!("Showing enhance overlay window");
+        let _ = window.show();
+        let _ = window.set_always_on_top(true);
+
+        #[cfg(target_os = "windows")]
+        force_overlay_topmost(&window);
+    }
+
+    let payload = EnhanceOverlayPayload {
+        text,
+        mode: mode.to_string(),
+        selection_len,
+    };
+    let _ = app_handle.emit("enhance-overlay-show", payload);
+}
+
+pub fn hide_enhance_overlay(app_handle: &AppHandle) {
+    if let Some(window) = app_handle.get_webview_window("enhance_overlay") {
+        let _ = window.hide();
     }
 }
 

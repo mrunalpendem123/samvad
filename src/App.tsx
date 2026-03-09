@@ -52,6 +52,7 @@ function App() {
     };
   }, []);
 
+
   // Initialize Enigo and refresh audio devices when main app loads
   useEffect(() => {
     if (onboardingStep === "done" && !hasCompletedPostOnboardingInit.current) {

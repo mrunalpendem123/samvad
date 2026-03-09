@@ -5,6 +5,7 @@ pub mod transcription;
 
 use crate::settings::{get_settings, write_settings, AppSettings, LogLevel};
 use crate::utils::cancel_current_operation;
+use crate::{input, utils};
 use tauri::{AppHandle, Manager};
 use tauri_plugin_opener::OpenerExt;
 
@@ -163,4 +164,48 @@ pub fn initialize_enigo(app: AppHandle) -> Result<(), String> {
             Err(format!("Failed to initialize input system: {}", e))
         }
     }
+}
+
+#[specta::specta]
+#[tauri::command]
+pub async fn optimize_text(app: AppHandle, text: String) -> Result<String, String> {
+    let settings = get_settings(&app);
+    crate::post_process::process_text(&settings, &text).await
+}
+
+#[specta::specta]
+#[tauri::command]
+pub fn paste_optimized_text(
+    app: AppHandle,
+    text: String,
+    selection_len: Option<usize>,
+) -> Result<(), String> {
+    if let Some(count) = selection_len {
+        if count > 0 {
+            let enigo_state = app
+                .try_state::<crate::input::EnigoState>()
+                .ok_or_else(|| "Input system not initialized".to_string())?;
+            {
+                let mut enigo = enigo_state
+                    .0
+                    .lock()
+                    .map_err(|_| "Failed to lock input system".to_string())?;
+                input::select_left(&mut enigo, count)?;
+            }
+        }
+    }
+
+    utils::paste(text, app.clone())
+}
+
+#[specta::specta]
+#[tauri::command]
+pub fn show_enhance_overlay_preview(app: AppHandle) -> Result<(), String> {
+    utils::show_enhance_overlay(
+        &app,
+        "Test: Enhance this text".to_string(),
+        "preview",
+        None,
+    );
+    Ok(())
 }
